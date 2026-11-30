@@ -1,0 +1,36 @@
+name: CI Validation
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check shell scripts syntax
+        run: |
+          bash -n scripts/validate.sh
+          bash -n scripts/deploy.sh
+
+      - name: Validate Docker Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config -q
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Validate Terraform (Floci and AWS Prod)
+        run: |
+          terraform -chdir=infra/floci init -backend=false -input=false
+          terraform -chdir=infra/floci validate
+          terraform -chdir=infra/aws-prod init -backend=false -input=false
+          terraform -chdir=infra/aws-prod validate

@@ -1,0 +1,132 @@
+services:
+  vc-db:
+    image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    container_name: vc-db
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      MSSQL_PID: Developer
+    ports:
+      - "127.0.0.1:${VC_DB_PORT:-1433}:1433"
+    volumes:
+      - vc_db_data:/var/opt/mssql
+    networks:
+      - vc-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  vc-redis:
+    image: redis:7.4.1-alpine
+    container_name: vc-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${VC_REDIS_PORT:-6379}:6379"
+    volumes:
+      - vc_redis_data:/data
+    networks:
+      - vc-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  vc-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: vc-elasticsearch
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      "ES_JAVA_OPTS": "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:${VC_ES_PORT:-9200}:9200"
+    volumes:
+      - vc_es_data:/usr/share/elasticsearch/data
+    networks:
+      - vc-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  vc-platform:
+    image: ${VC_PLATFORM_IMAGE:-virtocommerce/platform:latest}
+    container_name: vc-platform
+    depends_on:
+      vc-db:
+        condition: service_healthy
+      vc-redis:
+        condition: service_healthy
+      vc-elasticsearch:
+        condition: service_healthy
+    environment:
+        ASPNETCORE_ENVIRONMENT: Development
+        ASPNETCORE_URLS: http://+:8080
+        Endpoint__Url: ${VC_STOREFRONT_PLATFORM_URL:-http://vc-platform:8080}
+        VirtoCommerce_Platform_Url: ${VC_STOREFRONT_PLATFORM_URL:-http://vc-platform:8080}
+        VirtoCommerce__Platform__Url: ${VC_STOREFRONT_PLATFORM_URL:-http://vc-platform:8080}
+        VirtoCommerce__Platform__AppId: ${VC_STOREFRONT_APP_ID:-storefront-local}
+        VirtoCommerce__Platform__SecretKey: ${VC_STOREFRONT_SECRET_KEY:-local-storefront-secret-change-me}
+    ports:
+      - "${VC_PLATFORM_PORT:-8090}:8080"
+    volumes:
+      - vc_platform_appdata:/app/App_Data
+      - vc_platform_modules:/app/Modules
+    networks:
+      - vc-network
+    restart: unless-stopped
+    healthcheck:
+        test: [ "CMD-SHELL", "(echo > /dev/tcp/127.0.0.1/8080) >/dev/null 2>&1 || exit 1" ]
+        interval: 20s
+        timeout: 10s
+        retries: 10
+        start_period: 30s
+
+  vc-storefront:
+    image: ${VC_STOREFRONT_IMAGE:-virtocommerce/storefront:latest}
+    container_name: vc-storefront
+    depends_on:
+      vc-platform:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      VirtoCommerce_Platform_Url: ${VC_STOREFRONT_PLATFORM_URL:-http://vc-platform:8080}
+      VirtoCommerce__Platform__Url: ${VC_STOREFRONT_PLATFORM_URL:-http://vc-platform:8080}
+      VirtoCommerce__Platform__AppId: ${VC_STOREFRONT_APP_ID:-storefront-local}
+      VirtoCommerce__Platform__SecretKey: ${VC_STOREFRONT_SECRET_KEY:-local-storefront-secret-change-me}
+    ports:
+      - "${VC_STOREFRONT_PORT:-8080}:8080"
+    volumes:
+      - vc_storefront_appdata:/app/App_Data
+    networks:
+      - vc-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/ || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  vc_db_data:
+  vc_redis_data:
+  vc_es_data:
+  vc_platform_appdata:
+  vc_platform_modules:
+  vc_storefront_appdata:
+
+networks:
+  vc-network:
+    driver: bridge

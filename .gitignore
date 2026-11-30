@@ -1,0 +1,10 @@
+.env
+*.tfstate
+*.tfstate.*
+.terraform/
+.terragrunt-cache/
+__pycache__/
+*.log.idea/
+*.iml
+
+.idea/
